@@ -4,6 +4,10 @@ import com.bjarne.videoservice.catalog.service.CacheMetadataBackfillService;
 import com.bjarne.videoservice.catalog.service.VideoDeletionService;
 import com.bjarne.videoservice.catalog.service.VisibilityMigrationService;
 import com.bjarne.videoservice.transcoding.entity.JobType;
+import com.bjarne.videoservice.urlimport.service.ImportFailedException;
+import com.bjarne.videoservice.urlimport.service.ImportFailureReason;
+import com.bjarne.videoservice.urlimport.service.ImportOutcome;
+import com.bjarne.videoservice.urlimport.service.UrlImportJobService;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -40,6 +44,9 @@ class JobPollerTest {
     @Mock
     private VideoDeletionService videoDeletionService;
 
+    @Mock
+    private UrlImportJobService urlImportJobService;
+
     @Test
     void dispatchesDeletionJobToVideoDeletionServiceThenRemovesRow() {
         UUID videoId = UUID.randomUUID();
@@ -70,7 +77,50 @@ class JobPollerTest {
 
     private JobPoller newPoller() {
         return new JobPoller(lifecycle, transcodeService, visibilityMigrationService, cacheMetadataBackfillService,
-                videoDeletionService, new SimpleMeterRegistry());
+                videoDeletionService, urlImportJobService, new SimpleMeterRegistry());
+    }
+
+    @Test
+    void dispatchesImportJobToUrlImportServiceThenQueuesTranscode() {
+        UUID videoId = UUID.randomUUID();
+        ClaimedJob job = new ClaimedJob(8L, videoId, JobType.URL_IMPORT);
+        when(lifecycle.claimNext(any())).thenReturn(Optional.of(job));
+        when(urlImportJobService.process(videoId, 8L))
+                .thenReturn(new ImportOutcome("source/" + videoId + "/source.mp4", 1234L));
+
+        newPoller().poll();
+
+        verify(lifecycle).recordImportSuccess(8L, videoId, "source/" + videoId + "/source.mp4", 1234L);
+        verifyNoInteractions(transcodeService, visibilityMigrationService, cacheMetadataBackfillService);
+    }
+
+    /** A playlist link will never become a video - no point burning retries on it. */
+    @Test
+    void permanentImportFailureFailsWithoutRetry() {
+        UUID videoId = UUID.randomUUID();
+        ClaimedJob job = new ClaimedJob(9L, videoId, JobType.URL_IMPORT);
+        when(lifecycle.claimNext(any())).thenReturn(Optional.of(job));
+        when(urlImportJobService.process(videoId, 9L))
+                .thenThrow(new ImportFailedException(ImportFailureReason.PLAYLIST));
+
+        newPoller().poll();
+
+        verify(lifecycle).recordImportFailure(9L, videoId, ImportFailureReason.PLAYLIST.defaultMessage(), true);
+        verify(lifecycle, never()).recordImportSuccess(anyLong(), any(), any(), anyLong());
+    }
+
+    /** Unexpected exceptions must not leak their message into last_error, which the admin sees. */
+    @Test
+    void unexpectedImportExceptionIsRetriedWithGenericMessage() {
+        UUID videoId = UUID.randomUUID();
+        ClaimedJob job = new ClaimedJob(10L, videoId, JobType.URL_IMPORT);
+        when(lifecycle.claimNext(any())).thenReturn(Optional.of(job));
+        when(urlImportJobService.process(videoId, 10L))
+                .thenThrow(new IllegalStateException("/var/tmp/video-service-transcode/... internal detail"));
+
+        newPoller().poll();
+
+        verify(lifecycle).recordImportFailure(10L, videoId, ImportFailureReason.UNKNOWN.defaultMessage(), false);
     }
 
     @Test

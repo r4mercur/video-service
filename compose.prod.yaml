@@ -23,6 +23,8 @@ services:
     restart: unless-stopped
     environment:
       - SPRING_PROFILES_ACTIVE=prod,api,worker
+      # Topology, not a secret - whether imports are on at all is APP_IMPORT_ENABLED in .env.
+      - APP_IMPORT_PROXY_URL=http://egress-proxy:3128
     env_file: .env
     volumes:
       # Persistent JWT signing key (see README) - generated once, outside git. Without this,
@@ -33,6 +35,24 @@ services:
       - postgres
     expose:
       - '8080'
+
+  # SSRF guard for URL imports (CLAUDE.md 9.9): every yt-dlp request goes through this proxy,
+  # which refuses internal addresses (egress-proxy/squid.conf). Internal network only.
+  # Deliberately no depends_on from app: without the proxy only imports fail, everything else runs.
+  # create_host_path=false: a missing squid.conf (deploy.sh on the server not yet updated, see
+  # infra/README.md) makes this service fail loudly instead of Docker creating a directory there.
+  egress-proxy:
+    image: 'ubuntu/squid:6.6-24.04_edge'
+    restart: unless-stopped
+    volumes:
+      - type: bind
+        source: ./egress-proxy/squid.conf
+        target: /etc/squid/squid.conf
+        read_only: true
+        bind:
+          create_host_path: false
+    expose:
+      - '3128'
 
   postgres:
     image: 'postgres:17'

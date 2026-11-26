@@ -28,6 +28,36 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
+# yt-dlp + Deno for the admin URL import (CLAUDE.md 9.9), run by the worker like ffmpeg.
+# - yt-dlp as the official standalone binary: it bundles its own Python, so the image needs no
+#   Python toolchain. x86_64 only (Hetzner CX line) - use yt-dlp_linux_aarch64 on ARM.
+# - Deno is the JavaScript runtime yt-dlp needs for YouTube's player challenges
+#   (app.import.js-runtime).
+# Both pinned with the checksums their projects publish. YouTube breaks yt-dlp every few weeks,
+# so YT_DLP_VERSION gets bumped by .github/workflows/yt-dlp-update.yml - an import failing with
+# reason "extractor_broken" (UrlImportExtractorBroken alert) usually means this pin is stale.
+ARG YT_DLP_VERSION=2026.11.23
+ARG YT_DLP_SHA256=249ddb058234276bc449b9cd9492aad9f133bda5923c61a9e39983ae114ef17d
+ARG DENO_VERSION=2.9.8
+ARG DENO_SHA256=e890975bc2549807bbcc0b584ffafda72cc7c93349dd99c80483dd784f6c4609
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl unzip \
+    && curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o /usr/local/bin/yt-dlp \
+        "https://github.com/yt-dlp/yt-dlp/releases/download/${YT_DLP_VERSION}/yt-dlp_linux" \
+    && echo "${YT_DLP_SHA256}  /usr/local/bin/yt-dlp" | sha256sum -c - \
+    && chmod 0755 /usr/local/bin/yt-dlp \
+    && curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o /tmp/deno.zip \
+        "https://github.com/denoland/deno/releases/download/v${DENO_VERSION}/deno-x86_64-unknown-linux-gnu.zip" \
+    && echo "${DENO_SHA256}  /tmp/deno.zip" | sha256sum -c - \
+    && unzip -q /tmp/deno.zip -d /usr/local/bin \
+    && chmod 0755 /usr/local/bin/deno \
+    && rm /tmp/deno.zip \
+    && apt-get purge -y curl unzip \
+    && apt-get autoremove -y \
+    && rm -rf /var/lib/apt/lists/* \
+    && yt-dlp --version \
+    && deno --version
+
 RUN useradd --system --create-home --shell /usr/sbin/nologin appuser
 WORKDIR /app
 # Root-owned, read-only for appuser: the process has no reason to modify its own JARs,

@@ -75,6 +75,10 @@ public class Video {
     @Column(name = "source_deleted_at")
     private Instant sourceDeletedAt;
 
+    /** The page an admin imported this video from (CLAUDE.md 9.9); null for regular uploads. */
+    @Column(name = "source_url")
+    private String sourceUrl;
+
     @Column(name = "sprite_sheet_key")
     private String spriteSheetKey;
 
@@ -230,6 +234,14 @@ public class Video {
 
     public void setSourceKey(String sourceKey) {
         this.sourceKey = sourceKey;
+    }
+
+    public String getSourceUrl() {
+        return sourceUrl;
+    }
+
+    public void setSourceUrl(String sourceUrl) {
+        this.sourceUrl = sourceUrl;
     }
 
     public Instant getSourceDeletedAt() {

@@ -29,6 +29,11 @@ case "${SSH_ORIGINAL_COMMAND:-}" in
       mkdir -p "$APP_DIR/grafana"
       rsync -a --delete "$INCOMING_DIR/grafana/provisioning/" "$APP_DIR/grafana/provisioning/"
     fi
+    # Egress proxy config for URL imports (CLAUDE.md 9.9) - same bind-mount situation.
+    if [ -f "$INCOMING_DIR/egress-proxy/squid.conf" ]; then
+      mkdir -p "$APP_DIR/egress-proxy"
+      cp "$INCOMING_DIR/egress-proxy/squid.conf" "$APP_DIR/egress-proxy/squid.conf"
+    fi
 
     cd "$APP_DIR"
     # Caddyfile.prod is bind-mounted, so a content-only change (no different image, no changed
@@ -45,7 +50,8 @@ case "${SSH_ORIGINAL_COMMAND:-}" in
     # Prometheus only reads rule_files/config at startup (no --web.enable-lifecycle) and Grafana
     # only registers provisioning providers at startup. Restart both so config-only deploys take
     # effect; skipped on the very first deploy when nothing is running yet.
-    for svc in prometheus grafana; do
+    # Squid reads squid.conf only at startup as well.
+    for svc in prometheus grafana egress-proxy; do
       if docker compose -f compose.prod.yaml ps --status running --services 2>/dev/null | grep -qx "$svc"; then
         docker compose -f compose.prod.yaml restart "$svc"
       fi

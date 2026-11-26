@@ -42,6 +42,28 @@ public class FfmpegRunner {
     public static final String STILL_IMAGE_INPUT_FORMATS = "png_pipe,jpeg_pipe,webp_pipe,gif,image2";
 
     /**
+     * Value for {@code -format_whitelist} whenever ffmpeg/ffprobe reads a video source - uploaded
+     * by a user (UploadService keeps the user's file extension in the source key) or downloaded
+     * from an arbitrary site by a URL import. Same attack as for still images: a text file in HLS
+     * or concat syntax named {@code x.m3u8} is otherwise parsed as a playlist and makes ffmpeg
+     * open the files it references (verified 2026-11-26: ffprobe reads such an upload as "hls"
+     * without this list and refuses it with it). The list covers real video containers only -
+     * matching is per element of the demuxer name, so "mov" also admits mp4/m4a/3gp and
+     * "matroska" also admits webm. Must be passed before {@code -i}, see
+     * {@link #videoSourceInputOptions()}.
+     */
+    public static final String VIDEO_SOURCE_INPUT_FORMATS = "mov,matroska,avi,flv,mpegts,mpeg,asf,ogg";
+
+    /**
+     * Input options for every ffmpeg/ffprobe call on a video source: the container whitelist
+     * above, plus {@code -protocol_whitelist file} so that even an admitted container cannot
+     * make ffmpeg reach out to anything but the local file it was given.
+     */
+    public static List<String> videoSourceInputOptions() {
+        return List.of("-format_whitelist", VIDEO_SOURCE_INPUT_FORMATS, "-protocol_whitelist", "file");
+    }
+
+    /**
      * Runs the command and returns the combined stdout/stderr output
      * (ffprobe writes its JSON to stdout, ffmpeg diagnostics go via stderr).
      */

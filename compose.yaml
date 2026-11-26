@@ -52,6 +52,16 @@ services:
       garage-init:
         condition: service_completed_successfully
 
+  # SSRF guard for URL imports (CLAUDE.md 9.9): every yt-dlp request goes through this proxy,
+  # which refuses internal addresses. Loopback only - in dev the app runs on the host and reaches
+  # it as app.import.proxy-url=http://localhost:3128.
+  egress-proxy:
+    image: 'ubuntu/squid:6.6-24.04_edge'
+    volumes:
+      - './egress-proxy/squid.conf:/etc/squid/squid.conf:ro'
+    ports:
+      - '127.0.0.1:3128:3128'
+
   prometheus:
     image: 'prom/prometheus:latest'
     ports:

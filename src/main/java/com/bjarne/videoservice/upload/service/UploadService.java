@@ -3,9 +3,10 @@ package com.bjarne.videoservice.upload.service;
 import com.bjarne.videoservice.catalog.entity.Category;
 import com.bjarne.videoservice.catalog.entity.Video;
 import com.bjarne.videoservice.catalog.entity.VideoStatus;
-import com.bjarne.videoservice.catalog.entity.Visibility;
 import com.bjarne.videoservice.catalog.repository.CategoryRepository;
 import com.bjarne.videoservice.catalog.repository.VideoRepository;
+import com.bjarne.videoservice.catalog.service.VideoSlugGenerator;
+import com.bjarne.videoservice.catalog.service.VisibilityMigrationService;
 import com.bjarne.videoservice.config.UploadProperties;
 import com.bjarne.videoservice.identity.repository.UserRepository;
 import com.bjarne.videoservice.shared.exceptions.ConflictException;
@@ -38,6 +39,7 @@ public class UploadService {
     private final TranscodeJobRepository transcodeJobRepository;
     private final S3MultipartClient s3MultipartClient;
     private final UploadProperties properties;
+    private final VideoSlugGenerator slugGenerator;
     private final Clock clock;
     private final Counter initiatedCounter;
     private final Counter completedCounter;
@@ -50,6 +52,7 @@ public class UploadService {
                          TranscodeJobRepository transcodeJobRepository,
                          S3MultipartClient s3MultipartClient,
                          UploadProperties properties,
+                         VideoSlugGenerator slugGenerator,
                          Clock clock,
                          MeterRegistry meterRegistry) {
         this.categoryRepository = categoryRepository;
@@ -59,6 +62,7 @@ public class UploadService {
         this.transcodeJobRepository = transcodeJobRepository;
         this.s3MultipartClient = s3MultipartClient;
         this.properties = properties;
+        this.slugGenerator = slugGenerator;
         this.clock = clock;
         this.initiatedCounter = Counter.builder("videoservice.uploads.initiated")
                 .description("Upload sessions created (multipart upload started)")
@@ -85,12 +89,11 @@ public class UploadService {
                 .orElseThrow(() -> new NotFoundException("Category not found"));
 
         Video video = new Video(userRepository.getReferenceById(userId), category, request.title(),
-                buildUniqueSlug(request.title()), request.visibility());
+                slugGenerator.uniqueSlug(request.title()), request.visibility());
         video.setDescription(request.description());
         videoRepository.save(video);
 
-        String storagePrefix = (request.visibility() == Visibility.PUBLIC ? "public/" : "private/") + video.getId();
-        video.setStoragePrefix(storagePrefix);
+        video.setStoragePrefix(VisibilityMigrationService.prefixFor(request.visibility(), video.getId()));
         videoRepository.save(video);
 
         // Deliberately NOT under storagePrefix (public/{id} or private/{id}): the source is
@@ -149,21 +152,6 @@ public class UploadService {
         String currentStep = latestJob.map(TranscodeJob::getCurrentStep).orElse(null);
         return new VideoStatusResponse(video.getStatus(), video.getVisibilityTarget(), lastError, progressPercent,
                 currentStep);
-    }
-
-    private String buildUniqueSlug(String title) {
-        String base = title.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "-").replaceAll("^-+|-+$", "");
-        if (base.isEmpty()) {
-            base = "video";
-        }
-        if (base.length() > 200) {
-            base = base.substring(0, 200);
-        }
-        String slug = base;
-        while (videoRepository.existsBySlug(slug)) {
-            slug = base + "-" + UUID.randomUUID().toString().substring(0, 8);
-        }
-        return slug;
     }
 
     private String extractExtension(String filename) {

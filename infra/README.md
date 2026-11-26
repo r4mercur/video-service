@@ -114,6 +114,22 @@ curl -H "Host: your-domain.example" http://<server_ipv4>/api/actuator/health   #
 curl https://your-domain.example/api/actuator/health                          # after
 ```
 
+### Updating `deploy.sh` on an existing server
+
+`deploy.sh` is written by cloud-init once, at provisioning - a change to it in the repo never
+reaches a running server on its own. Copy it over by hand, keeping it root-owned so the `deploy`
+user can run but not modify it:
+
+```bash
+scp infra/deploy.sh bjarne@<server_ipv4>:/tmp/deploy.sh
+ssh bjarne@<server_ipv4> 'sudo install -m 0755 -o root -g root /tmp/deploy.sh /opt/video-service/deploy.sh && rm /tmp/deploy.sh'
+```
+
+Needed for the URL import's egress proxy (CLAUDE.md §9.9, 2026-11-26): the new `deploy.sh` copies
+`egress-proxy/squid.conf` into place. Do it **before** tagging the release that adds the proxy -
+otherwise the `egress-proxy` service can't find its config and the release job turns red (the app
+itself still deploys and runs; only imports would fail).
+
 ## 4. Backups (I3) - do this once the stack is live
 
 Order a Storage Box in the Hetzner Robot console (separate from the Cloud Console - Storage Box is

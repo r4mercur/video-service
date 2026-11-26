@@ -134,7 +134,7 @@ public class AdminService {
         List<Report> pageItems = hasNext ? reports.subList(0, pageSize) : reports;
         String nextCursor = null;
         if (hasNext) {
-            Report last = pageItems.get(pageItems.size() - 1);
+            Report last = pageItems.getLast();
             nextCursor = CursorCodec.encodeLong(last.getCreatedAt(), last.getId());
         }
         return new CursorPage<>(pageItems.stream().map(AdminReportDto::from).toList(), nextCursor);

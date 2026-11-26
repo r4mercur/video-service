@@ -3,6 +3,10 @@ package com.bjarne.videoservice.transcoding.service;
 import com.bjarne.videoservice.catalog.service.CacheMetadataBackfillService;
 import com.bjarne.videoservice.catalog.service.VideoDeletionService;
 import com.bjarne.videoservice.catalog.service.VisibilityMigrationService;
+import com.bjarne.videoservice.urlimport.service.ImportFailedException;
+import com.bjarne.videoservice.urlimport.service.ImportFailureReason;
+import com.bjarne.videoservice.urlimport.service.ImportOutcome;
+import com.bjarne.videoservice.urlimport.service.UrlImportJobService;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
@@ -39,6 +43,7 @@ public class JobPoller {
     private final VisibilityMigrationService visibilityMigrationService;
     private final CacheMetadataBackfillService cacheMetadataBackfillService;
     private final VideoDeletionService videoDeletionService;
+    private final UrlImportJobService urlImportJobService;
     private final MeterRegistry meterRegistry;
     private final String workerId;
 
@@ -47,12 +52,14 @@ public class JobPoller {
                      VisibilityMigrationService visibilityMigrationService,
                      CacheMetadataBackfillService cacheMetadataBackfillService,
                      VideoDeletionService videoDeletionService,
+                     UrlImportJobService urlImportJobService,
                      MeterRegistry meterRegistry) {
         this.lifecycle = lifecycle;
         this.transcodeService = transcodeService;
         this.visibilityMigrationService = visibilityMigrationService;
         this.cacheMetadataBackfillService = cacheMetadataBackfillService;
         this.videoDeletionService = videoDeletionService;
+        this.urlImportJobService = urlImportJobService;
         this.meterRegistry = meterRegistry;
         this.workerId = resolveHostname() + "-" + UUID.randomUUID().toString().substring(0, 8);
     }
@@ -73,6 +80,27 @@ public class JobPoller {
             case VISIBILITY_MIGRATION -> processMigration(job);
             case CACHE_METADATA_BACKFILL -> processCacheMetadataBackfill(job);
             case TRANSCODE -> processTranscode(job);
+            case URL_IMPORT -> processImport(job);
+        }
+    }
+
+    private void processImport(ClaimedJob job) {
+        long start = System.nanoTime();
+        try {
+            ImportOutcome outcome = urlImportJobService.process(job.videoId(), job.jobId());
+            lifecycle.recordImportSuccess(job.jobId(), job.videoId(), outcome.sourceKey(), outcome.sizeBytes());
+            recordProcessed(job, start, "success");
+            log.info("Import job {} for video {} stored {} ({} bytes)",
+                    job.jobId(), job.videoId(), outcome.sourceKey(), outcome.sizeBytes());
+        } catch (ImportFailedException e) {
+            log.warn("Import job {} for video {} failed {} ({}): {}", job.jobId(), job.videoId(),
+                    e.isPermanent() ? "permanently" : "transiently", e.reason(), e.diagnostic());
+            lifecycle.recordImportFailure(job.jobId(), job.videoId(), e.getMessage(), e.isPermanent());
+            recordProcessed(job, start, e.isPermanent() ? "failed_permanent" : "failed_transient");
+        } catch (Exception e) {
+            log.error("Import job {} for video {} failed, may be retried", job.jobId(), job.videoId(), e);
+            lifecycle.recordImportFailure(job.jobId(), job.videoId(), ImportFailureReason.UNKNOWN.defaultMessage(), false);
+            recordProcessed(job, start, "failed_transient");
         }
     }
 

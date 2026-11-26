@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.ObjectMapper;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
@@ -69,6 +70,28 @@ class MediaProbeTest {
     void probeOnMissingFileThrowsMediaValidationException() {
         assertThatThrownBy(() -> mediaProbe.probe(Path.of("does-not-exist.mp4")))
                 .isInstanceOf(MediaValidationException.class);
+    }
+
+    /**
+     * Regression test for the format whitelist (FfmpegRunner.VIDEO_SOURCE_INPUT_FORMATS): an
+     * uploaded text file in HLS syntax that keeps its .m3u8 extension was parsed as a playlist
+     * before, pointing ffmpeg at whatever files it references.
+     */
+    @Test
+    void probeRejectsHlsPlaylistDisguisedAsVideoSource(@TempDir Path tempDir) throws Exception {
+        Path playlist = tempDir.resolve("source.m3u8");
+        Files.writeString(playlist, """
+                #EXTM3U
+                #EXT-X-TARGETDURATION:10
+                #EXTINF:2,
+                %s
+                #EXT-X-ENDLIST
+                """.formatted(videoWithAudio.toAbsolutePath()));
+
+        assertThatThrownBy(() -> mediaProbe.probe(playlist))
+                .isInstanceOf(MediaValidationException.class)
+                // ffprobe's own refusal, not just the -format_whitelist flag echoed in the command line.
+                .hasMessageContaining("not on whitelist");
     }
 
     @Test

@@ -56,6 +56,27 @@ groups:
           summary: "Video deletions are not completing"
           description: "{{ $value }} video(s) have been DELETING for 6h. Check for FAILED VIDEO_DELETION jobs (last_error) - their storage objects are still present."
 
+      # --- URL import (CLAUDE.md 9.9) -----------------------------------------------------
+      # Only the two reasons that mean "imports from this site no longer work from this server",
+      # not admin input like a playlist link or a removed video. extractor_broken is almost
+      # always a stale yt-dlp pin; blocked is the site refusing the server's IP (bot check), which
+      # retrying does not fix. Single events are enough - imports are rare and admin-triggered.
+      - alert: UrlImportExtractorBroken
+        expr: increase(videoservice_imports_attempts_total{reason="extractor_broken"}[6h]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "URL imports fail because yt-dlp cannot read the site"
+          description: "{{ $value }} import attempt(s) failed with extractor_broken (source {{ $labels.source }}) in the last 6h. Bump YT_DLP_VERSION in the Dockerfile (see .github/workflows/yt-dlp-update.yml)."
+
+      - alert: UrlImportBlocked
+        expr: increase(videoservice_imports_attempts_total{reason="blocked"}[6h]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "A site refuses URL imports from this server"
+          description: "{{ $value }} import attempt(s) were refused (bot check or HTTP 403, source {{ $labels.source }}) in the last 6h. For YouTube this is the datacenter-IP block - no workaround planned, consider APP_IMPORT_ENABLED=false."
+
       - alert: HighHttp5xxRate
         expr: >
           sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))

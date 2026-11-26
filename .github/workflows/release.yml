@@ -89,6 +89,7 @@ jobs:
             compose.prod.yaml Caddyfile.prod \
             prometheus/prometheus.prod.yml prometheus/alerts.yml \
             grafana/provisioning \
+            egress-proxy/squid.conf \
             deploy@"${{ secrets.HETZNER_HOST }}":./
 
       - name: Apply config and deploy image
