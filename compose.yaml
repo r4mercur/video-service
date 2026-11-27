@@ -7,6 +7,13 @@ services:
       - 'POSTGRES_USER=myuser'
     ports:
       - '5432:5432'
+    # Lets `docker compose up --wait` (VS Code's "backend: compose up" task) return only once the
+    # database accepts connections - the first start runs initdb, which takes a few seconds.
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U myuser -d mydatabase']
+      interval: 2s
+      timeout: 3s
+      retries: 30
   garage:
     image: 'dxflrs/garage:v1.0.1'
     environment:
