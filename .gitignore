@@ -34,7 +34,12 @@ out/
 /.nb-gradle/
 
 ### VS Code ###
-.vscode/
+# Shared run/debug setup is versioned (as in the frontend repo); settings.json stays local because
+# it holds machine-specific paths such as the JDK.
+.vscode/*
+!.vscode/launch.json
+!.vscode/tasks.json
+!.vscode/extensions.json
 init.mp4
 temp
 

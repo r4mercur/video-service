@@ -19,5 +19,12 @@ public enum JobType {
      * in the DELETE request because emptying a full-length video's prefixes against a slow object
      * store outlasts HTTP timeouts. Claimed ahead of every other job type (findClaimable).
      */
-    VIDEO_DELETION
+    VIDEO_DELETION,
+    /**
+     * Downloads an admin-supplied URL with yt-dlp into source/{videoId}/ (CLAUDE.md 9.9) and then
+     * queues a regular TRANSCODE job. A job of its own rather than a first stage of TRANSCODE, so
+     * a failed download is retried without re-running a transcode, and a finished import leaves
+     * the source exactly where an upload would - retention and re-transcode work unchanged.
+     */
+    URL_IMPORT
 }

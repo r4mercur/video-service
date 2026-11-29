@@ -1,0 +1,47 @@
+{
+  // Run/Debug the backend with the Java debugger (Extension Pack for Java).
+  //
+  // The database comes from compose.yaml, started by the preLaunchTask. Its connection is passed
+  // here explicitly because spring-boot-docker-compose is a `developmentOnly` dependency, which
+  // only `./gradlew bootRun` puts on the classpath - VS Code's Gradle import (Gradle Build Server)
+  // does not. SPRING_DOCKER_COMPOSE_ENABLED=false keeps the behaviour the same either way.
+  //
+  // Both configurations run the api and worker profiles, so uploads get transcoded. JDK 25 is
+  // taken from java.configuration.runtimes (machine-specific, set in your local settings.json).
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "java",
+      "name": "Backend (api + worker)",
+      "request": "launch",
+      "mainClass": "com.bjarne.videoservice.VideoServiceApplication",
+      "preLaunchTask": "backend: compose up",
+      "console": "integratedTerminal",
+      "env": {
+        "SPRING_PROFILES_ACTIVE": "api,worker",
+        "SPRING_DOCKER_COMPOSE_ENABLED": "false",
+        "SPRING_DATASOURCE_URL": "jdbc:postgresql://localhost:5432/mydatabase",
+        "SPRING_DATASOURCE_USERNAME": "myuser",
+        "SPRING_DATASOURCE_PASSWORD": "secret"
+      }
+    },
+    {
+      // Same, plus the admin URL import (CLAUDE.md 9.9). Needs yt-dlp and deno on the PATH
+      // (`scoop install yt-dlp deno`); downloads go through the egress-proxy from compose.yaml.
+      "type": "java",
+      "name": "Backend (api + worker, URL import on)",
+      "request": "launch",
+      "mainClass": "com.bjarne.videoservice.VideoServiceApplication",
+      "preLaunchTask": "backend: compose up",
+      "console": "integratedTerminal",
+      "env": {
+        "SPRING_PROFILES_ACTIVE": "api,worker",
+        "SPRING_DOCKER_COMPOSE_ENABLED": "false",
+        "SPRING_DATASOURCE_URL": "jdbc:postgresql://localhost:5432/mydatabase",
+        "SPRING_DATASOURCE_USERNAME": "myuser",
+        "SPRING_DATASOURCE_PASSWORD": "secret",
+        "APP_IMPORT_ENABLED": "true"
+      }
+    }
+  ]
+}

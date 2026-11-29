@@ -44,6 +44,7 @@ Video platform with user-generated uploads.
 | Object storage — dev & test | Garage (S3-compatible), accessed via AWS SDK v2 |
 | Object storage — production | Hetzner Object Storage (S3-compatible), accessed via AWS SDK v2 |
 | Transcoding | FFmpeg as an external process |
+| URL import (admin) | yt-dlp (standalone binary) + Deno as external processes, behind a Squid egress proxy (§9.9) |
 | Frontend | Angular (current version, standalone components) |
 | Reverse proxy | Caddy (automatic TLS) |
 | Hosting | Hetzner Cloud |
@@ -193,19 +194,19 @@ refresh_tokens    id user_id token_hash expires_at revoked_at replaced_by user_a
 categories        id slug(unique) name sort_order active
 
 videos            id(uuid) user_id category_id(NOT NULL) title description slug(unique)
-                  status(UPLOADING|PROCESSING|READY|FAILED|BLOCKED|DELETING)
+                  status(UPLOADING|IMPORTING|PROCESSING|READY|FAILED|BLOCKED|DELETING)
                   visibility(PUBLIC|PRIVATE)
                   visibility_target(PUBLIC|PRIVATE|NULL)   -- set while a move is in flight
                   duration_seconds width height size_bytes
                   storage_prefix playlist_key thumbnail_key has_custom_thumbnail
-                  source_key source_deleted_at
+                  source_key source_deleted_at source_url
                   published_at created_at updated_at
 
 video_renditions  video_id height bitrate_kbps playlist_key size_bytes
 
 upload_sessions   id video_id s3_upload_id s3_key expires_at completed_at
 
-transcode_jobs    id video_id type(TRANSCODE|VISIBILITY_MIGRATION|CACHE_METADATA_BACKFILL|VIDEO_DELETION)
+transcode_jobs    id video_id type(TRANSCODE|VISIBILITY_MIGRATION|CACHE_METADATA_BACKFILL|VIDEO_DELETION|URL_IMPORT)
                   status attempts max_attempts
                   locked_at locked_by last_error scheduled_at created_at
 
@@ -235,6 +236,7 @@ New columns and their reasons:
 - `source_key` / `source_deleted_at` — the original upload is retained for 30 days, then removed by a lifecycle rule (§9.2). A re-transcode has to know whether the source still exists rather than probing the bucket and interpreting a 404.
 - `visibility_target` — moving objects between prefixes takes minutes, not milliseconds (§9.5). `visibility` holds the *effective* value that delivery uses; `visibility_target` holds the requested one until the move completes.
 - `transcode_jobs.type` — the visibility migration reuses the existing poller, `SKIP LOCKED` locking, retry and backoff machinery instead of duplicating it. One column is cheaper than a second queue.
+- `source_url` / status `IMPORTING` (V15) — the page an admin imported a video from (§9.9). Kept after the 30-day source retention removes the downloaded file: a takedown request names the original, and this is how the copy is found.
 
 ---
 
@@ -270,6 +272,9 @@ New columns and their reasons:
 | GET/POST | `/api/admin/**` | ADMIN | Categories, reports, bans |
 | POST | `/api/admin/users/{username}/avatar/remove` | ADMIN | Remove a profile photo; reason required, audit-logged (§9.8, §12). `409` if there is none |
 | POST | `/api/admin/videos/cache-metadata-backfill` | ADMIN | One-off: re-stamp `Cache-Control` on objects uploaded before `CachePolicy` existed (§9.3) |
+| GET | `/api/admin/imports/settings` | ADMIN | `{ enabled }` - whether URL import is switched on, so the frontend shows the option only then (§9.9) |
+| GET | `/api/admin/imports/preview` | ADMIN | `?url=` - title, uploader, site, duration, size, height via `yt-dlp -J`, same checks as the job. `422` + `reason` for a link that can't be imported, `502` for a transient failure, `503` while disabled |
+| POST | `/api/admin/imports` | ADMIN | Import a video from a link: creates it in `IMPORTING`, queues a `URL_IMPORT` job, writes `VIDEO_IMPORTED` to the audit log. `202 Accepted` + `videoId`; progress via `GET /api/videos/{id}/status` (§9.9) |
 
 > For someone else's `PRIVATE` video: **404, not 403** — 403 would confirm the video's existence.
 
@@ -470,6 +475,47 @@ A user can replace the initials shown for them with a photo. It appears in the h
 - **Moderation:** a profile photo is public user content (§12). Admins remove one via `POST /api/admin/users/{username}/avatar/remove` with a mandatory reason, written to `audit_log` as `AVATAR_REMOVED` with `target_user_id`. There is no separate report flow for profiles.
 - **Multipart limit:** `spring.servlet.multipart.max-file-size` is 8 MB — the largest per-feature cap (thumbnails). Spring's 1 MB default had silently undercut both caps before. A file just over the limit gets a `413`; a request far over `max-request-size` (9 MB) is refused before its body is read, and once the unread remainder exceeds Tomcat's `max-swallow-size` (2 MB) the connection is simply closed — the browser sees a network error (behind Caddy: `502`), not a `413`. ⚠️ **The frontend must check the file size before uploading**; the server-side limits are only the backstop.
 
+### 9.9 URL import (admins only)
+
+Admins can import a video from a link instead of uploading a file - any site yt-dlp supports. The approach is taken over from the separate `streamgrab` tool (yt-dlp engine): metadata first, then the download, H.264/AAC preferred.
+
+```
+GET  /api/admin/imports/preview?url=   → yt-dlp -J in the request thread (≤ 30 s), same checks as the job
+POST /api/admin/imports                → video IMPORTING + URL_IMPORT job + audit entry → 202 {videoId}
+worker: URL_IMPORT                     → yt-dlp -J, checks, download, ffprobe, upload to source/{id}/
+                                       → status PROCESSING + regular TRANSCODE job (§9.2)
+```
+
+- **Feature flag** `app.import.enabled` (`APP_IMPORT_ENABLED`), off by default. It is the only switch: the frontend asks `GET /api/admin/imports/settings` instead of carrying a flag of its own in `config.json`, which is part of the build and would need a release to change. Decision 2026-11-26: if YouTube answers the server's IP with a bot check, the flag stays off - no cookies of a real Google account (the account can be banned), no PO-token plugins, no proxies.
+- **A job of its own**, not a first stage of `TRANSCODE`: a failed download is retried without re-running a transcode, and a finished import leaves the source exactly where an upload's `complete()` would (`source/{videoId}/source.{ext}`, multipart from the server, uniform parts per §9.1). Retention, re-transcode and deletion need no special case.
+- **Checks before the first byte** (`ImportMetadataPolicy`): no playlist, no live/upcoming stream, ≤ 2 h, ≤ 3,000 MB. Sites often don't report duration or size (a direct file link through the generic extractor reports neither), so the worker checks the file afterwards as well: size, then `MediaProbe` with the container whitelist (§9.8 - an arbitrary site can deliver a text file in HLS syntax).
+- **Format choice** (`YtDlpRunner`): best video + best audio, sorted `res:1080,fps,vcodec:h264,acodec:aac` - the ladder ends at 1080p, and an H.264/AAC source is only remuxed by `RenditionPlanner` instead of re-encoded.
+- **Failures** are classified from yt-dlp's stderr into `ImportFailureReason` (a fixed enum, also the metric tag). Permanent ones (playlist, unavailable, login/age wall, geo block, DRM, bot check, outdated yt-dlp) fail the video at once with an admin-readable `last_error`; transient ones (network, timeout, unknown) go through the job's retry/backoff. Raw yt-dlp output goes to the log only.
+- **Deleting** a video whose import is still queued cancels the import (the pending job is removed, nothing was written yet); while it runs, delete is a `409` like for every running job (§9.7).
+- **Ownership:** the importing admin owns the video. `rightsConfirmed` is required on the request, and every import is written to `audit_log` as `VIDEO_IMPORTED` with the source URL as reason. See §12 for what that confirmation does *not* change.
+
+#### SSRF - the egress proxy is the guard
+
+yt-dlp's generic extractor fetches whatever a page points it to - redirects, embedded players, manifests, segments - so checking the pasted URL is not enough. Every yt-dlp request goes through a **Squid egress proxy** (`egress-proxy/squid.conf`, service `egress-proxy` in both compose files) that resolves each destination itself and refuses loopback, private (incl. every Docker network), link-local (incl. the metadata service `169.254.169.254`), CGNAT, multicast and reserved ranges, plus every port but 80/443. `EgressProxyConfigIntegrationTest` runs the real config in the real image, with a positive control.
+
+Layers around it, all in `YtDlpRunner`/`ImportUrlGuard`:
+
+- `--proxy` plus the `*_PROXY` environment variables for child processes; `app.import.proxy-url` is mandatory while the feature is enabled (startup fails otherwise).
+- Format filter on `protocol`: only http(s), HLS and DASH. rtmp/rtsp/mms would be fetched by ffmpeg or other tools over protocols the HTTP proxy never sees. `--downloader native` keeps HLS/DASH in yt-dlp itself; ffmpeg only merges local files.
+- `--ignore-config --no-plugin-dirs --no-cache-dir`; the URL comes after `--`.
+- `ImportUrlGuard` checks the first hop with the same ranges, so an internal URL fails at once with a clear message instead of a proxy error inside the job. It is a convenience, not the guard.
+
+Residual risk, accepted because only admins can import: Squid checks the address from its DNS cache, so a DNS-rebinding race with a TTL of 0 is theoretically possible. If the feature ever opens to regular users, run yt-dlp in its own container on a network whose only way out is the proxy.
+
+#### Operations
+
+- **Image:** yt-dlp as the official standalone binary (bundles its own Python) and Deno (yt-dlp's JS runtime for YouTube), both pinned with their published checksums in the `Dockerfile`, x86_64 only.
+- **Updates:** sites break yt-dlp every few weeks. `.github/workflows/yt-dlp-update.yml` opens a PR with the new version and checksum every Monday. It needs the repository setting "Allow GitHub Actions to create and approve pull requests", and CI does not start on its own for PRs opened with `GITHUB_TOKEN` - close and reopen the PR to run it.
+- **Metrics:** `videoservice_imports_started_total`, `videoservice_imports_attempts_total{outcome,reason,source}` (`source` = `youtube|other|unknown`, never the host - §9.6), `videoservice_imports_previews_total`; duration via `videoservice_job_duration{type="url_import"}`. Panels on the "Media Pipeline" dashboard.
+- **Alerts:** `UrlImportExtractorBroken` (yt-dlp pin stale → bump it) and `UrlImportBlocked` (the site refuses the server's IP → for YouTube, flag off).
+- **Worker concurrency 1** (§9.2): while an import downloads, transcodes wait. `app.import.download-timeout` (90 min) plus the source upload must stay below `app.transcode.stale-job-timeout` (2 h), or the job is reclaimed mid-run.
+- **Deploy:** `deploy.sh` copies `egress-proxy/squid.conf` into place - and `deploy.sh` itself is baked in by cloud-init, so the updated script must be copied to the server by hand once, before the release (infra/README.md §3, "Updating deploy.sh"). Until then the `egress-proxy` service fails loudly (`create_host_path: false`) while the app keeps running.
+
 ---
 
 ## 10. Work packages
@@ -543,6 +589,8 @@ The object storage decision in §2.1 adds obligations of its own:
 - **Storage location** must be documented in the privacy policy. Keeping server and bucket in the same German location keeps this to one sentence — this is a substantial part of why Hetzner Object Storage was chosen over Cloudflare R2, which would require a third-country transfer assessment.
 - **Deletion concept** must account for the lifecycle rule in §9.2. A deletion request has to remove the renditions, the thumbnails *and* any retained source object — the 30-day source retention is a processing purpose that needs to appear in the record of processing activities, not an implementation detail.
 - **Profile photos** (§9.8) are personal data by definition. Account deletion does not exist yet; when it is built, it must empty `public/avatars/{userId}/` as a whole — that prefix also catches objects orphaned by a failed cleanup after a replacement.
+
+- **URL imports** (§9.9) need a legal check **before the feature flag goes on**. Two points: most sites' terms forbid downloading outside their own features (YouTube's do explicitly), and Art. 6(2) DSA withholds the hosting privilege when the uploader acts "under the authority or control of the provider". Admins importing third-party content are arguably the platform itself publishing it - the operator is then liable as for its own content, not just under notice-and-action. The `rightsConfirmed` flag and the `VIDEO_IMPORTED` audit entry document the decision; they do not shift that liability.
 
 Actual legal drafting — terms of service, privacy policy, procedural deadlines — requires legal counsel. This plan does not replace it.
 

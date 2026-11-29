@@ -47,6 +47,7 @@ public class HlsPackager {
             List<String> command = new ArrayList<>();
             command.add(properties.ffmpegPath());
             command.add("-y");
+            command.addAll(FfmpegRunner.videoSourceInputOptions());
             command.add("-i");
             command.add(sourceFile.toString());
             command.add("-map");
@@ -122,14 +123,15 @@ public class HlsPackager {
     public Path createThumbnail(Path sourceFile, MediaInfo sourceInfo, Path outputDir) {
         double timestamp = Math.min(sourceInfo.durationSeconds() * 0.1, Math.max(sourceInfo.durationSeconds() - 0.1, 0));
         Path thumbnail = outputDir.resolve("thumbnail.jpg");
-        ffmpegRunner.run(List.of(
-                properties.ffmpegPath(), "-y",
-                "-ss", String.valueOf(timestamp),
+        List<String> command = new ArrayList<>(List.of(properties.ffmpegPath(), "-y",
+                "-ss", String.valueOf(timestamp)));
+        command.addAll(FfmpegRunner.videoSourceInputOptions());
+        command.addAll(List.of(
                 "-i", sourceFile.toString(),
                 "-frames:v", "1",
                 "-vf", "scale=640:-2",
-                thumbnail.toString()
-        ), properties.jobTimeout());
+                thumbnail.toString()));
+        ffmpegRunner.run(command, properties.jobTimeout());
         return thumbnail;
     }
 
@@ -145,13 +147,14 @@ public class HlsPackager {
         Path sprite = outputDir.resolve("sprite.jpg");
         String filter = "fps=1/%d,scale=%d:%d,tile=%dx%d".formatted(
                 interval, properties.spriteTileWidth(), properties.spriteTileHeight(), columns, rows);
-        ffmpegRunner.run(List.of(
-                properties.ffmpegPath(), "-y",
+        List<String> command = new ArrayList<>(List.of(properties.ffmpegPath(), "-y"));
+        command.addAll(FfmpegRunner.videoSourceInputOptions());
+        command.addAll(List.of(
                 "-i", sourceFile.toString(),
                 "-vf", filter,
                 "-frames:v", "1",
-                sprite.toString()
-        ), properties.jobTimeout());
+                sprite.toString()));
+        ffmpegRunner.run(command, properties.jobTimeout());
         return sprite;
     }
 

@@ -1,0 +1,29 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "backend: compose up",
+      "detail": "Starts the dev stack from compose.yaml (Postgres, Garage, egress proxy, Caddy, monitoring) and waits until it is up",
+      "type": "shell",
+      "command": "docker compose up -d --wait",
+      "problemMatcher": [],
+      "presentation": { "reveal": "silent", "panel": "shared" }
+    },
+    {
+      "label": "backend: compose stop",
+      "detail": "Stops the dev stack, keeps containers and volumes",
+      "type": "shell",
+      "command": "docker compose stop",
+      "problemMatcher": []
+    },
+    {
+      "label": "backend: fast tests",
+      "detail": "Test suite without the ffmpeg tests - same as the CI gate",
+      "type": "shell",
+      "command": "./gradlew fastTest",
+      "windows": { "command": ".\\gradlew.bat fastTest" },
+      "group": "test",
+      "problemMatcher": []
+    }
+  ]
+}

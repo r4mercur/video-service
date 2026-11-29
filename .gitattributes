@@ -1,3 +1,5 @@
 /gradlew text eol=lf
 *.bat text eol=crlf
 *.jar binary
+# Bind-mounted into a Linux container (compose.yaml) - must stay LF even in a Windows checkout.
+/egress-proxy/squid.conf text eol=lf

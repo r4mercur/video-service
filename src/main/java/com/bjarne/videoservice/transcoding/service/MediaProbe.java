@@ -7,6 +7,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -17,7 +18,8 @@ import java.util.List;
 @Component
 public class MediaProbe {
 
-    private static final double MAX_DURATION_SECONDS = 2 * 3600;
+    /** CLAUDE.md §1 - also checked up front by URL imports, before anything is downloaded. */
+    public static final double MAX_DURATION_SECONDS = 2 * 3600;
     private static final int MIN_DIMENSION = 16;
     private static final int MAX_WIDTH = 7680;
     private static final int MAX_HEIGHT = 4320;
@@ -33,8 +35,9 @@ public class MediaProbe {
     }
 
     public MediaInfo probe(Path file) {
-        List<String> command = List.of(properties.ffprobePath(), "-v", "error", "-print_format", "json",
-                "-show_format", "-show_streams", file.toString());
+        List<String> command = new ArrayList<>(List.of(properties.ffprobePath(), "-v", "error"));
+        command.addAll(FfmpegRunner.videoSourceInputOptions());
+        command.addAll(List.of("-print_format", "json", "-show_format", "-show_streams", file.toString()));
         String output;
         try {
             output = ffmpegRunner.run(command, properties.jobTimeout());

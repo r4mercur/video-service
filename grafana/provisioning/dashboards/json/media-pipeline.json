@@ -244,6 +244,55 @@
         },
         "overrides": []
       }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "URL imports (per hour)",
+      "description": "Admin URL imports (CLAUDE.md 9.9). Attempts count once per try, so a retried import shows up more than once.",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 28 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(videoservice_imports_started_total[1h]))",
+          "legendFormat": "started"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (outcome) (increase(videoservice_imports_attempts_total[1h]))",
+          "legendFormat": "attempt {{outcome}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": { "drawStyle": "line", "lineWidth": 1, "fillOpacity": 10, "showPoints": "never" }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "URL import failures by reason (per 6h)",
+      "description": "extractor_broken = yt-dlp pin is stale, blocked = the site refuses this server's IP. Both have an alert; the other reasons are admin input (playlist, removed video, too long, ...).",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 28 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (reason) (increase(videoservice_imports_attempts_total{outcome=\"failed\"}[6h]))",
+          "legendFormat": "{{reason}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": { "drawStyle": "line", "lineWidth": 1, "fillOpacity": 10, "showPoints": "never" }
+        },
+        "overrides": []
+      }
     }
   ]
 }

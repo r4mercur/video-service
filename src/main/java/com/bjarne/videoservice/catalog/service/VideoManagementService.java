@@ -128,6 +128,10 @@ public class VideoManagementService {
         }
         // A queued backfill is housekeeping nobody asked for - drop it rather than block the delete.
         transcodeJobRepository.deleteByVideoIdAndTypeAndStatus(videoId, JobType.CACHE_METADATA_BACKFILL, JobStatus.PENDING);
+        // A URL import that hasn't started downloading (or waits for a retry) has written nothing
+        // to storage yet - deleting the video cancels it (CLAUDE.md 9.9). A running one is still a
+        // 409 via the RUNNING check above.
+        transcodeJobRepository.deleteByVideoIdAndTypeAndStatus(videoId, JobType.URL_IMPORT, JobStatus.PENDING);
 
         video.setStatus(VideoStatus.DELETING);
         videoRepository.save(video);

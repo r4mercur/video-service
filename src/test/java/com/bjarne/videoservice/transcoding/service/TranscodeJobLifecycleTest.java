@@ -441,6 +441,86 @@ class TranscodeJobLifecycleTest extends AbstractPostgresIntegrationTest {
                 .isInstanceOf(com.bjarne.videoservice.shared.exceptions.ConflictException.class);
     }
 
+    @Test
+    void recordImportSuccessHandsTheVideoOverToTranscoding() {
+        Video video = seedImportingVideo();
+        TranscodeJob importJob = jobRepository.save(new TranscodeJob(video, clock.instant(), JobType.URL_IMPORT));
+
+        lifecycle.recordImportSuccess(importJob.getId(), video.getId(), "source/" + video.getId() + "/source.mp4", 4242L);
+
+        assertThat(jobRepository.findById(importJob.getId()).orElseThrow().getStatus()).isEqualTo(JobStatus.DONE);
+        Video reloaded = videoRepository.findById(video.getId()).orElseThrow();
+        assertThat(reloaded.getStatus()).isEqualTo(VideoStatus.PROCESSING);
+        assertThat(reloaded.getSourceKey()).isEqualTo("source/" + video.getId() + "/source.mp4");
+        assertThat(reloaded.getSizeBytes()).isEqualTo(4242L);
+        assertThat(jobRepository.existsByVideoIdAndTypeAndStatusIn(video.getId(), JobType.TRANSCODE,
+                List.of(JobStatus.PENDING))).isTrue();
+
+        // Cleanup: the queued TRANSCODE job would be claimed by claimNextReturnsEmptyWhenNothingPending
+        // (shared DB, no rollback - see AbstractPostgresIntegrationTest).
+        jobRepository.deleteAll(jobRepository.findAll().stream()
+                .filter(job -> job.getVideo().getId().equals(video.getId()))
+                .toList());
+    }
+
+    @Test
+    void permanentImportFailureFailsTheVideoWithoutRetry() {
+        Video video = seedImportingVideo();
+        TranscodeJob importJob = new TranscodeJob(video, clock.instant(), JobType.URL_IMPORT);
+        importJob.setAttempts(1);
+        importJob = jobRepository.save(importJob);
+
+        lifecycle.recordImportFailure(importJob.getId(), video.getId(), "This link is a playlist", true);
+
+        TranscodeJob reloadedJob = jobRepository.findById(importJob.getId()).orElseThrow();
+        assertThat(reloadedJob.getStatus()).isEqualTo(JobStatus.FAILED);
+        assertThat(reloadedJob.getLastError()).isEqualTo("This link is a playlist");
+        assertThat(videoRepository.findById(video.getId()).orElseThrow().getStatus()).isEqualTo(VideoStatus.FAILED);
+    }
+
+    @Test
+    void transientImportFailureIsRetriedUntilExhausted() {
+        Video video = seedImportingVideo();
+        TranscodeJob importJob = new TranscodeJob(video, clock.instant(), JobType.URL_IMPORT);
+        importJob.setAttempts(1);
+        importJob = jobRepository.save(importJob);
+
+        lifecycle.recordImportFailure(importJob.getId(), video.getId(), "The site could not be reached.", false);
+
+        assertThat(jobRepository.findById(importJob.getId()).orElseThrow().getStatus()).isEqualTo(JobStatus.PENDING);
+        assertThat(videoRepository.findById(video.getId()).orElseThrow().getStatus()).isEqualTo(VideoStatus.IMPORTING);
+
+        TranscodeJob exhausted = jobRepository.findById(importJob.getId()).orElseThrow();
+        exhausted.setAttempts(exhausted.getMaxAttempts());
+        jobRepository.save(exhausted);
+
+        lifecycle.recordImportFailure(importJob.getId(), video.getId(), "The site could not be reached.", false);
+
+        assertThat(jobRepository.findById(importJob.getId()).orElseThrow().getStatus()).isEqualTo(JobStatus.FAILED);
+        assertThat(videoRepository.findById(video.getId()).orElseThrow().getStatus()).isEqualTo(VideoStatus.FAILED);
+    }
+
+    /** CLAUDE.md 9.7: a DELETING video never returns to a visible status, FAILED included. */
+    @Test
+    void importFailureLeavesADeletingVideoAlone() {
+        Video video = seedImportingVideo();
+        video.setStatus(VideoStatus.DELETING);
+        videoRepository.save(video);
+        TranscodeJob importJob = jobRepository.save(new TranscodeJob(video, clock.instant(), JobType.URL_IMPORT));
+
+        lifecycle.recordImportFailure(importJob.getId(), video.getId(), "gone", true);
+
+        assertThat(videoRepository.findById(video.getId()).orElseThrow().getStatus()).isEqualTo(VideoStatus.DELETING);
+    }
+
+    private Video seedImportingVideo() {
+        Video video = seedVideo();
+        video.setSourceKey(null);
+        video.setStatus(VideoStatus.IMPORTING);
+        video.setSourceUrl("https://203.0.113.10/watch/fixture");
+        return videoRepository.save(video);
+    }
+
     private Video seedVideo() {
         User user = userRepository.save(new User("lifecycle-" + UUID.randomUUID() + "@example.com",
                 "lifecycle-" + UUID.randomUUID(), "irrelevant-hash"));

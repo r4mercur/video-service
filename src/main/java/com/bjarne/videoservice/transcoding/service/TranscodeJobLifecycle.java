@@ -65,6 +65,9 @@ public class TranscodeJobLifecycle {
             if (exhausted && job.getType() == JobType.TRANSCODE) {
                 markVideoFailed(job.getVideo().getId());
             }
+            if (exhausted && job.getType() == JobType.URL_IMPORT) {
+                markImportFailed(job.getVideo().getId());
+            }
         }
     }
 
@@ -155,6 +158,48 @@ public class TranscodeJobLifecycle {
         boolean exhausted = requeueOrFail(job, error);
         if (exhausted) {
             markVideoFailed(videoId);
+        }
+    }
+
+    /**
+     * End of a URL_IMPORT job (CLAUDE.md 9.9): the source now sits under source/{videoId}/ exactly
+     * as after an upload's complete(), so from here on the video takes the regular path - status
+     * PROCESSING and a TRANSCODE job, in the same transaction as the import job's DONE.
+     */
+    @Transactional
+    public void recordImportSuccess(Long jobId, UUID videoId, String sourceKey, long sizeBytes) {
+        TranscodeJob job = jobRepository.findById(jobId).orElseThrow(() -> new NotFoundException("Job not found"));
+        job.setStatus(JobStatus.DONE);
+        jobRepository.save(job);
+
+        Video video = videoRepository.findById(videoId).orElseThrow(() -> new NotFoundException("Video not found"));
+        video.setSourceKey(sourceKey);
+        video.setSizeBytes(sizeBytes);
+        video.setStatus(VideoStatus.PROCESSING);
+        videoRepository.save(video);
+        jobRepository.save(new TranscodeJob(video, clock.instant()));
+    }
+
+    /**
+     * A permanent failure (playlist, unavailable, too long, ...) fails the video at once; a
+     * transient one goes through retry/backoff and fails the video only when exhausted. The error
+     * is the admin-facing message from ImportFailedException - it is what the status endpoint
+     * shows.
+     */
+    @Transactional
+    public void recordImportFailure(Long jobId, UUID videoId, String error, boolean permanent) {
+        TranscodeJob job = jobRepository.findById(jobId).orElseThrow(() -> new NotFoundException("Job not found"));
+        boolean failed;
+        if (permanent) {
+            job.setStatus(JobStatus.FAILED);
+            job.setLastError(error);
+            jobRepository.save(job);
+            failed = true;
+        } else {
+            failed = requeueOrFail(job, error);
+        }
+        if (failed) {
+            markImportFailed(videoId);
         }
     }
 
@@ -287,5 +332,15 @@ public class TranscodeJobLifecycle {
         Video video = videoRepository.findById(videoId).orElseThrow(() -> new NotFoundException("Video not found"));
         video.setStatus(VideoStatus.FAILED);
         videoRepository.save(video);
+    }
+
+    /** Only from IMPORTING - a video that was deleted in the meantime must stay DELETING. */
+    private void markImportFailed(UUID videoId) {
+        videoRepository.findById(videoId)
+                .filter(video -> video.getStatus() == VideoStatus.IMPORTING)
+                .ifPresent(video -> {
+                    video.setStatus(VideoStatus.FAILED);
+                    videoRepository.save(video);
+                });
     }
 }

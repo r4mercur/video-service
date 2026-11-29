@@ -5,7 +5,6 @@ import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import io.github.bucket4j.Bandwidth;
 import io.github.bucket4j.Bucket;
-import io.github.bucket4j.Refill;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.stereotype.Component;
@@ -107,7 +106,10 @@ public class RateLimiter {
     }
 
     private Bucket newBucket(RateLimitProperties.Limit limit) {
-        Bandwidth bandwidth = Bandwidth.classic(limit.capacity(), Refill.intervally(limit.capacity(), limit.refillPeriod()));
+        Bandwidth bandwidth = Bandwidth.builder()
+                .capacity(limit.capacity())
+                .refillIntervally(limit.capacity(), limit.refillPeriod())
+                .build();
         return Bucket.builder().addLimit(bandwidth).build();
     }
 

@@ -68,6 +68,10 @@ The Angular client lives in a separate repository:
   a required reason and trigger a re-transcode; every action is written to an audit log.
 - Deleting a video hides it immediately for everyone and empties its storage in a retryable
   background job, so a slow object store can never leave a half-deleted video behind.
+- Admins can import a video from a link (any site yt-dlp supports) instead of uploading a file.
+  The download runs as a worker job behind an egress proxy that refuses internal addresses, and
+  the result takes the regular transcode path. Off by default (`APP_IMPORT_ENABLED`); needs a legal
+  check before it is switched on (CLAUDE.md §9.9, §12).
 
 **Observability**
 
@@ -87,6 +91,7 @@ The Angular client lives in a separate repository:
 | Database       | PostgreSQL 17, Flyway migrations (`ddl-auto=validate`)                              |
 | Object storage | S3-compatible via AWS SDK v2 — Garage locally, Hetzner Object Storage in production |
 | Media          | FFmpeg / ffprobe as external processes                                              |
+| URL import     | yt-dlp + Deno as external processes, Squid as egress proxy (admin-only)             |
 | Security       | Spring Security, OAuth2 resource server, Nimbus JWT, BouncyCastle (Argon2id), Bucket4j |
 | API docs       | springdoc-openapi (`/swagger-ui.html`)                                              |
 | Monitoring     | Actuator + Micrometer → Prometheus → Grafana                                        |
@@ -141,9 +146,11 @@ worker                          → ffprobe, FFmpeg ladder, thumbnails, upload a
 **Prerequisites**
 
 - JDK 25
-- Docker — Postgres, Garage, Caddy, Prometheus and Grafana all come from `compose.yaml`
+- Docker — Postgres, Garage, Caddy, the egress proxy, Prometheus and Grafana all come from
+  `compose.yaml`
 - FFmpeg and ffprobe on `PATH` for the `worker` profile; the Docker image ships them, a local run
-  does not
+  does not. The same goes for yt-dlp and Deno, needed only to try the URL import locally
+  (`app.import.enabled=true`).
 
 **Run the infrastructure and the app**
 
@@ -163,6 +170,7 @@ fixed development access key and the bucket, and is safe to run again on every `
 | Media origin (Caddy → Garage) | http://localhost/public                      |
 | Garage S3 API                 | http://localhost:3900                        |
 | PostgreSQL                    | localhost:5432                               |
+| Egress proxy (URL import)     | localhost:3128                               |
 | Prometheus                    | http://localhost:9090                        |
 | Grafana                       | http://localhost:3000                        |
 
